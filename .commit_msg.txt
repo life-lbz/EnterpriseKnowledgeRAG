@@ -1,8 +1,0 @@
-chore: 项目更名为 EnterpriseKnowledgeRAG
-
-- GitHub 仓库 PersonalRag → EnterpriseKnowledgeRAG，本地 origin 已指向新地址
-- FastAPI title 与启动日志、前端页面标题、npm 包名同步更新
-- docker-compose.storage.yml 容器名前缀改为 EnterpriseKnowledgeRAG-*
-  （需 docker compose down 后重新 up 才会生效，数据卷不受影响）
-- 模型层说明、产物与开发文档中的项目名同步更新；
-  本机目录路径、conda 环境名、AutoDL 远端路径保持原样

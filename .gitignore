@@ -17,3 +17,5 @@ models/*
 *.tsbuildinfo
 frontend/dist/
 frontend/.env.local
+
+.commit_msg.txt
