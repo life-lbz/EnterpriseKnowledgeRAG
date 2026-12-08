@@ -89,13 +89,13 @@ class RequestContextMiddleware:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     log = logging.getLogger("app")
-    log.info("PersonalRag api-server 启动 (env=%s)", settings.env)
+    log.info("EnterpriseKnowledgeRAG api-server 启动 (env=%s)", settings.env)
     if settings.auth.enabled and not settings.auth.tokens:
         log.warning("auth.enabled=true 但 tokens 为空，所有业务接口都会被拒绝")
     yield
 
 
-app = FastAPI(title="PersonalRag", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="EnterpriseKnowledgeRAG", version="0.1.0", lifespan=lifespan)
 
 # 注册顺序 = 内层 → 外层（后注册的包住先注册的）
 app.add_middleware(ApiAuthMiddleware)
