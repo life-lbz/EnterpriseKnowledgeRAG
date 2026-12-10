@@ -51,7 +51,9 @@ def test_version_policy_by_doc_type():
     assert _policy_for("general") == "replace"
 
 
-def test_chat_rejects_unknown_kb():
+def test_chat_rejects_unknown_kb(monkeypatch):
+    monkeypatch.setattr(settings.auth, "enabled", False)
+
     class _FakeSession:
         async def get(self, model, pk):
             return None

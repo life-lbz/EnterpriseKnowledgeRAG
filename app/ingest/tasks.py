@@ -28,10 +28,26 @@ def _task_update(task_id: str, **kw) -> None:
         session.commit()
 
 
+def _decode_file_data(value):
+    """兼容 Celery JSON 队列（{"__b64__": ...}）与本地直接传 bytes 两种调用方式。"""
+    import base64
+
+    if isinstance(value, dict) and "__b64__" in value:
+        return base64.b64decode(value["__b64__"])
+    if isinstance(value, str):
+        try:
+            return base64.b64decode(value, validate=True)
+        except Exception:
+            return value.encode("utf-8")
+    return value
+
+
 @celery_app.task(bind=True, name="ingest.run_pipeline", max_retries=1)
 def run_pipeline(self, task_id: str, file_data: bytes, filename: str,
                  kb_id: str, doc_id: str | None = None, doc_type_hint: str | None = None,
-                 version_policy: str | None = None):
+                 version_policy: str | None = None, governance: dict | None = None,
+                 actor_id: str | None = None, source_uri: str | None = None,
+                 title: str | None = None):
     """主链入口（单任务串行阶段，便于状态跟踪与续跑）。"""
     from app.db.session import SyncSessionLocal
     from app.observability import bind_request_id, reset_request_id
@@ -40,7 +56,8 @@ def run_pipeline(self, task_id: str, file_data: bytes, filename: str,
     rid_token = bind_request_id(self.request.get("request_id"))
     try:
         _task_update(task_id, status="running", stage="parsing")
-        return _run(task_id, file_data, filename, kb_id, doc_id, doc_type_hint, version_policy)
+        return _run(task_id, file_data, filename, kb_id, doc_id, doc_type_hint,
+                    version_policy, governance, actor_id, source_uri, title)
     except Exception as e:
         logger.exception("入库任务 %s 失败", task_id)
         _task_update(task_id, status="failed", error=str(e)[:2000])
@@ -51,11 +68,15 @@ def run_pipeline(self, task_id: str, file_data: bytes, filename: str,
 
 def _run(task_id: str, file_data: bytes, filename: str, kb_id: str,
          doc_id: str | None, doc_type_hint: str | None,
-         version_policy: str | None = None) -> dict:
+         version_policy: str | None = None, governance: dict | None = None,
+         actor_id: str | None = None, source_uri: str | None = None,
+         title: str | None = None) -> dict:
     from app.db.session import SyncSessionLocal
     from app.ingest.parsers import parse_document
     from app.ingest.splitters import split_document
-    from app.ingest.version import content_hash, promote_version, resolve_version
+    from app.ingest.version import content_hash, resolve_version
+
+    file_data = _decode_file_data(file_data)
 
     # ① parse
     _task_update(task_id, stage="parsing")
@@ -65,12 +86,15 @@ def _run(task_id: str, file_data: bytes, filename: str, kb_id: str,
     # ② 版本判定 + split
     _task_update(task_id, stage="splitting")
     with SyncSessionLocal() as session:
-        doc, version, created = resolve_version(
-            session, kb_id, filename.rsplit(".", 1)[0] if "." in filename else filename,
-            content_hash(file_data), doc_id=doc_id, doc_type=parsed.doc_type,
-            version_policy=version_policy,
+        doc_title = (title or "").strip() or (
+            filename.rsplit(".", 1)[0] if "." in filename else filename
         )
-        version.source_uri = f"kb/{kb_id}/doc/{doc.id}/{filename}"
+        doc, version, created = resolve_version(
+            session, kb_id, doc_title,
+            content_hash(file_data), doc_id=doc_id, doc_type=parsed.doc_type,
+            version_policy=version_policy, governance=governance,
+        )
+        version.source_uri = source_uri or f"kb/{kb_id}/doc/{doc.id}/{filename}"
         task = session.get(IngestTask, task_id)
         task.doc_id = doc.id
         task.version_id = version.id
@@ -115,10 +139,13 @@ def _run(task_id: str, file_data: bytes, filename: str, kb_id: str,
         # 向量 upsert（幂等：同 chunk_id 重复 upsert 结果一致，失败可整任务重跑去重）
         write_milvus(session, kb_id, parsed.doc_type, version_id, question_map)
 
-        # 灰度切换 + 法规元数据：同一事务内只提交一次，任一步失败全部回滚
+        # 索引就绪 + 法规元数据 + 审核发布决策：同一事务内只提交一次
+        from app.governance import lifecycle
+        from app.security.permissions import AuthUser
+
         doc = session.get(Document, doc_id)
         version = session.get(DocumentVersion, version_id)
-        promote_version(session, doc, version, chunk_count)
+        lifecycle.mark_version_ready(session, doc, version, chunk_count)
 
         # 法规元数据落 law_articles（解析阶段抽取的 effective_date）
         if parsed.doc_type == "law":
@@ -129,7 +156,32 @@ def _run(task_id: str, file_data: bytes, filename: str, kb_id: str,
                     .where(LawArticle.__table__.c.doc_id == doc_id)
                     .values(effective_date=eff)
                 )
-        session.commit()  # 唯一提交点：chunks 可见性与法规元数据原子生效
+
+        # 自动发布：开发模式（未启用鉴权）或上传者角色在 auto_publish_roles 中
+        actor = None
+        if actor_id:
+            from app.models.entities import User
+
+            user = session.get(User, actor_id)
+            if user is not None:
+                actor = AuthUser(id=user.id, username=user.username,
+                                 display_name=user.display_name or user.username,
+                                 role=user.role, department=user.department)
+        auto_publish = (
+            not st.publish.require_review
+            or not st.auth.enabled
+            or bool(actor and actor.role in st.publish.auto_publish_roles)
+            or bool(actor and actor.role == "admin" and st.publish.auto_publish_admin)
+        )
+        publish_result = None
+        if auto_publish:
+            actor = actor or AuthUser(id=None, username="system",
+                                      display_name="系统自动发布", role="admin")
+            lifecycle.approve_version(session, doc, version, actor, comment="入库完成自动审核")
+            publish_result = lifecycle.publish_version(session, doc, version, actor)
+            if publish_result.get("status") == "blocked":
+                logger.warning("任务 %s 自动发布被阻断: %s", task_id, publish_result.get("issues"))
+        session.commit()  # 唯一提交点：chunks 可见性与发布状态原子生效
 
     _task_update(task_id, status="done", stage="done")
     return {"status": "ok", "doc_id": doc_id, "version_id": version_id, "chunk_count": chunk_count}
@@ -214,6 +266,18 @@ def _mark_delete_failed(doc_id: str) -> None:
                 session.commit()
     except Exception:
         logger.exception("标记文档 %s 删除失败状态出错", doc_id)
+
+
+@celery_app.task(name="governance.publish_due", max_retries=2)
+def publish_due_task():
+    """定时任务：生效日到达的文档发布，过失效日的文档下架。"""
+    from app.db.session import SyncSessionLocal
+    from app.governance.lifecycle import publish_due_versions
+
+    with SyncSessionLocal() as session:
+        result = publish_due_versions(session)
+    logger.info("定时发布/失效扫描完成: %s", result)
+    return result
 
 
 @celery_app.task(bind=True, name="ingest.purge_archived", max_retries=2)

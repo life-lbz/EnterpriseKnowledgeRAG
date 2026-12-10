@@ -48,11 +48,23 @@ class ServerConfig(BaseModel):
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
 
 
+class BootstrapAdminConfig(BaseModel):
+    """首次部署的初始管理员（仅 scripts/enterprise_admin.py init-admin 使用）。"""
+
+    username: str = "admin"
+    password: str = ""
+    display_name: str = "平台管理员"
+    department: str = "平台"
+
+
 class AuthConfig(BaseModel):
-    """API 鉴权（L5）：生产环境启用后，除 /health 外全部接口需 Bearer token 或 X-API-Key。"""
+    """身份与权限：本地账号 + HMAC 签名 token；静态 tokens 兼容旧前端并视为管理员。"""
 
     enabled: bool = False
     tokens: list[str] = Field(default_factory=list)
+    secret: str = ""                       # token 签名密钥；prod 必须通过 AUTH_SECRET 注入
+    token_ttl_seconds: int = 43200         # 默认 12 小时
+    bootstrap_admin: BootstrapAdminConfig = Field(default_factory=BootstrapAdminConfig)
 
 
 class PostgresConfig(BaseModel):
@@ -182,6 +194,18 @@ class RetrieveCacheConfig(BaseModel):
     query_result_ttl: int = 600
 
 
+class RelevanceConfig(BaseModel):
+    """低相关度判定：最高分低于阈值时拒答并建议转人工，不用模型常识补足制度规则。"""
+
+    min_score: float = 0.2
+    allow_fallback: bool = True      # rerank 全未过阈值时是否保留 vector/sparse 兜底候选
+
+
+class TermsConfig(BaseModel):
+    enabled: bool = True
+    max_expansions: int = 3          # 单次查询最多扩展条数
+
+
 class RetrieveConfig(BaseModel):
     per_channel_top_k: int = 100
     vector_score_threshold: float | None = None
@@ -190,6 +214,8 @@ class RetrieveConfig(BaseModel):
     rerank: RetrieveRerankConfig = Field(default_factory=RetrieveRerankConfig)
     version_filter: str = "searchable_only"
     cache: RetrieveCacheConfig = Field(default_factory=RetrieveCacheConfig)
+    relevance: RelevanceConfig = Field(default_factory=RelevanceConfig)
+    terms: TermsConfig = Field(default_factory=TermsConfig)
 
 
 class AssembleConfig(BaseModel):
@@ -198,6 +224,26 @@ class AssembleConfig(BaseModel):
     prompt_overhead: int = 800
     merge_sibling_chunks: bool = True
     truncation: str = "keep_head_tail"
+
+
+class PublishConfig(BaseModel):
+    """知识发布：技术入库完成 → 待审核 → 审核通过且到达生效时间 → 可检索。"""
+
+    require_review: bool = True
+    auto_publish_roles: list[str] = Field(default_factory=list)  # 这些角色上传后可直接发布
+    auto_publish_admin: bool = True      # 管理员上传可直接发布（试点/应急）
+    default_visibility: str = "public"
+    check_index_ready: bool = True
+
+
+class FeedbackConfig(BaseModel):
+    auto_ticket_on_negative: bool = True   # 点踩/转人工时自动建工单
+    default_department: str = ""
+
+
+class TraceConfig(BaseModel):
+    enabled: bool = True
+    keep_candidates: int = 50               # trace 中保留的候选数上限（只存 id/分数，不存原文）
 
 
 class RouterConfig(BaseModel):
@@ -248,6 +294,9 @@ class AppConfig(BaseModel):
     ingest: IngestConfig = Field(default_factory=IngestConfig)
     retrieve: RetrieveConfig = Field(default_factory=RetrieveConfig)
     assemble: AssembleConfig = Field(default_factory=AssembleConfig)
+    publish: PublishConfig = Field(default_factory=PublishConfig)
+    feedback: FeedbackConfig = Field(default_factory=FeedbackConfig)
+    trace: TraceConfig = Field(default_factory=TraceConfig)
     router: RouterConfig = Field(default_factory=RouterConfig)
     law: LawConfig = Field(default_factory=LawConfig)
     celery: CeleryConfig = Field(default_factory=CeleryConfig)
@@ -306,3 +355,12 @@ if settings.env == "prod":
         raise RuntimeError(f"prod 环境缺少必填密钥: {missing}")
     if weak:
         raise RuntimeError(f"prod 环境仍在使用默认/弱密钥，请替换后再启动: {weak}")
+    # 身份系统：启用鉴权时必须注入独立签名密钥
+    if settings.auth.enabled:
+        if not settings.auth.secret or settings.auth.secret.lower() in _KNOWN_DEFAULT_SECRETS:
+            raise RuntimeError("prod 启用鉴权时缺少 AUTH_SECRET（RAG_AUTH__SECRET）或使用了默认值")
+        if settings.auth.tokens:
+            raise RuntimeError("prod 不应继续使用静态 tokens，请改用本地账号登录")
+        admin_pwd = settings.auth.bootstrap_admin.password
+        if not admin_pwd or admin_pwd.lower() in _KNOWN_DEFAULT_SECRETS:
+            raise RuntimeError("prod 未配置初始管理员密码（RAG_AUTH__BOOTSTRAP_ADMIN__PASSWORD）")

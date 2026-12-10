@@ -5,10 +5,17 @@ server:
   workers: 2
   cors_origins: ["http://localhost:5173"]
 
-# API 鉴权（L5）：生产环境开启后，除 /health 外全部接口需 Bearer token 或 X-API-Key
+# 身份与权限：本地账号登录签发 HMAC token；静态 tokens 仅兼容旧前端，视为管理员
 auth:
-  enabled: true                              # 已开启：除 /health 与前端静态资源外，/api/** 需 Bearer token
-  tokens: []                                 # token 在 .env 的 RAG_AUTH__TOKENS 中配置（不入库）
+  enabled: true                              # 除 /health、登录接口与前端静态资源外，/api/** 需 Bearer token
+  tokens: []                                 # 旧静态 token（.env 的 RAG_AUTH__TOKENS），生产环境应清空
+  secret: ""                                 # token 签名密钥（RAG_AUTH__SECRET 注入，生产必填）
+  token_ttl_seconds: 43200                   # 12 小时
+  bootstrap_admin:                           # 仅 scripts/enterprise_admin.py init-admin 使用
+    username: admin
+    password: ""                             # RAG_AUTH__BOOTSTRAP_ADMIN__PASSWORD 注入
+    display_name: 平台管理员
+    department: 平台
 
 # ============ 存储连接 ============
 postgres:
@@ -118,6 +125,30 @@ retrieve:
   cache:
     query_embedding_ttl: 3600                # 查询向量缓存(秒)
     query_result_ttl: 600                    # 高频结果缓存(秒)
+  relevance:                                 # 低相关度判定：低于阈值拒答并建议转人工
+    min_score: 0.2                           # 最高 rerank 分低于此值视为证据不足
+    allow_fallback: true                     # rerank 全未过阈值时保留 vector/sparse 兜底候选
+  terms:
+    enabled: true                            # 术语表/简称扩展（保留原问题，合并候选去重）
+    max_expansions: 3
+
+# 知识发布与审核（技术入库完成 ≠ 员工可用）
+publish:
+  require_review: true                       # true: 入库后待审核；false: 入库即发布（兼容旧流程）
+  auto_publish_roles: []                     # 例 [knowledge_manager]，这些角色上传后可直接发布
+  auto_publish_admin: true                   # 管理员上传可直接发布（试点/应急）
+  default_visibility: public                 # public | department | restricted
+  check_index_ready: true                    # 发布前校验索引就绪
+
+# 反馈与转人工
+feedback:
+  auto_ticket_on_negative: true              # 点踩/转人工自动建工单
+  default_department: ""
+
+# 检索诊断（只存 id/分数/长度，不存原文）
+trace:
+  enabled: true
+  keep_candidates: 50
 
 # 上下文组装
 assemble:

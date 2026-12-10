@@ -1,7 +1,6 @@
 """FastAPI 入口。"""
 from __future__ import annotations
 
-import hmac
 import logging
 from contextlib import asynccontextmanager
 
@@ -10,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.types import ASGIApp
 
-from app.api import chat, documents, kb, laws, search
+from app.api import admin, auth, chat, documents, kb, laws, search, sessions, terms, tickets
 from app.config import settings
 from app.observability import (
     bind_request_id,
@@ -18,11 +17,10 @@ from app.observability import (
     reset_request_id,
     setup_logging,
 )
+from app.security.deps import PUBLIC_PATHS, resolve_user
+from app.security.permissions import ANONYMOUS_ADMIN
 
 setup_logging(settings.logging.level, log_name="api")
-
-# 免鉴权路径（容器探活/负载均衡健康检查）
-_PUBLIC_PATHS = {"/health"}
 
 
 def _scope_header(scope: dict, name: str) -> str:
@@ -32,8 +30,8 @@ def _scope_header(scope: dict, name: str) -> str:
     return ""
 
 
-class ApiAuthMiddleware:
-    """L5: Bearer token / X-API-Key 鉴权（默认关闭，prod 在 config 中开启）。
+class IdentityMiddleware:
+    """身份解析：Bearer / X-API-Key → AuthUser，写入 scope.state 供依赖注入使用。
 
     用纯 ASGI 实现而非 BaseHTTPMiddleware：后者会包装响应体迭代器，
     对 SSE 流式响应可能造成分块结束不完整（浏览器表现为 ERR_ABORTED）。
@@ -43,20 +41,27 @@ class ApiAuthMiddleware:
         self.app = app
 
     async def __call__(self, scope, receive, send) -> None:
-        path = scope.get("path", "")
-        if scope["type"] != "http" or not settings.auth.enabled \
-                or scope.get("method") == "OPTIONS" \
-                or path in _PUBLIC_PATHS \
-                or not path.startswith("/api/"):
-            # 仅保护 /api/** 业务接口；前端静态资源与 SPA 页面公开（不含数据）
+        if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        api_key = _scope_header(scope, "x-api-key").strip()
-        auth = _scope_header(scope, "authorization")
-        token = api_key or (auth[7:].strip() if auth.lower().startswith("bearer ") else "")
-        if not token or not any(hmac.compare_digest(token, t) for t in settings.auth.tokens):
+        scope.setdefault("state", {})
+        path = scope.get("path", "")
+        protected = settings.auth.enabled and path.startswith("/api/") and path not in PUBLIC_PATHS
+        if not protected or scope.get("method") == "OPTIONS":
+            # 静态资源/登录/健康检查：鉴权关闭时视为匿名管理员（开发模式）
+            scope["state"]["user"] = ANONYMOUS_ADMIN if not settings.auth.enabled else None
+            await self.app(scope, receive, send)
+            return
+
+        token = _scope_header(scope, "x-api-key").strip()
+        auth_header = _scope_header(scope, "authorization")
+        if not token and auth_header.lower().startswith("bearer "):
+            token = auth_header[7:].strip()
+        user = await resolve_user(token)
+        if user is None:
             await JSONResponse({"detail": "unauthorized"}, status_code=401)(scope, receive, send)
             return
+        scope["state"]["user"] = user
         await self.app(scope, receive, send)
 
 
@@ -90,15 +95,17 @@ class RequestContextMiddleware:
 async def lifespan(app: FastAPI):
     log = logging.getLogger("app")
     log.info("EnterpriseKnowledgeRAG api-server 启动 (env=%s)", settings.env)
-    if settings.auth.enabled and not settings.auth.tokens:
-        log.warning("auth.enabled=true 但 tokens 为空，所有业务接口都会被拒绝")
+    if settings.auth.enabled and not settings.auth.secret:
+        log.warning("auth.secret 未配置（RAG_AUTH__SECRET），正在使用开发签名密钥")
+    if settings.auth.enabled and settings.auth.tokens:
+        log.warning("仍配置了静态 tokens；生产环境应改用本地账号登录")
     yield
 
 
 app = FastAPI(title="EnterpriseKnowledgeRAG", version="0.1.0", lifespan=lifespan)
 
 # 注册顺序 = 内层 → 外层（后注册的包住先注册的）
-app.add_middleware(ApiAuthMiddleware)
+app.add_middleware(IdentityMiddleware)
 app.add_middleware(RequestContextMiddleware)
 app.add_middleware(
     CORSMiddleware,
@@ -108,11 +115,16 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(auth.router)
 app.include_router(kb.router)
 app.include_router(documents.router)
 app.include_router(chat.router)
 app.include_router(search.router)
 app.include_router(laws.router)
+app.include_router(sessions.router)
+app.include_router(tickets.router)
+app.include_router(terms.router)
+app.include_router(admin.router)
 
 
 @app.get("/health")

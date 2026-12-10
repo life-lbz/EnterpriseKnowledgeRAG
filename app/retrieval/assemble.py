@@ -13,10 +13,12 @@ from .retriever import ScoredChunk
 logger = logging.getLogger(__name__)
 
 
-def assemble_context(reranked: list[ScoredChunk], query: str, history: str = "") -> tuple[str, list[ScoredChunk]]:
+def assemble_context(reranked: list[ScoredChunk], query: str, history: str = "",
+                     allowed_doc_ids: set[str] | None = None) -> tuple[str, list[ScoredChunk]]:
     """返回 (context_text, 实际使用的 chunks)。
     预算 = 窗口 − max_output − query − history − prompt模板预留（§5.4）。
-    末篇超预算: 保头尾截中间（keep_head_tail）。"""
+    末篇超预算: 保头尾截中间（keep_head_tail）。
+    allowed_doc_ids 非空时，父块加载只允许命中这些文档，避免上下文越权。"""
     from app.ingest.tokenizer import count_tokens
 
     a = settings.assemble
@@ -24,7 +26,7 @@ def assemble_context(reranked: list[ScoredChunk], query: str, history: str = "")
     if budget <= 0:
         budget = a.context_window // 2
 
-    chunks = _merge_siblings(reranked) if a.merge_sibling_chunks else list(reranked)
+    chunks = _merge_siblings(reranked, allowed_doc_ids) if a.merge_sibling_chunks else list(reranked)
 
     parts: list[str] = []
     used: list[ScoredChunk] = []
@@ -43,11 +45,12 @@ def assemble_context(reranked: list[ScoredChunk], query: str, history: str = "")
     return "\n\n".join(parts), used
 
 
-def _merge_siblings(reranked: list[ScoredChunk]) -> list[ScoredChunk]:
+def _merge_siblings(reranked: list[ScoredChunk],
+                    allowed_doc_ids: set[str] | None = None) -> list[ScoredChunk]:
     """同一父块的多个子块被命中时，合并返回父块（LlamaIndex AutoMerging, 配置级开关）。"""
     parent_counter = Counter(c.parent_id for c in reranked if c.parent_id)
     need_parents = {c.parent_id for c in reranked if c.parent_id and parent_counter[c.parent_id] >= 2}
-    parent_map = _load_parents_sync(need_parents) if need_parents else {}
+    parent_map = _load_parents_sync(need_parents, allowed_doc_ids) if need_parents else {}
 
     out: list[ScoredChunk] = []
     for c in reranked:
@@ -63,7 +66,8 @@ def _merge_siblings(reranked: list[ScoredChunk]) -> list[ScoredChunk]:
     return out
 
 
-def _load_parents_sync(parent_ids: set[str]) -> dict[str, ScoredChunk | None]:
+def _load_parents_sync(parent_ids: set[str],
+                       allowed_doc_ids: set[str] | None = None) -> dict[str, ScoredChunk | None]:
     """父块加载（同步会话）。
 
     不能用 asyncio.new_event_loop()：本函数在 FastAPI 请求的事件循环线程内被调用，
@@ -72,25 +76,32 @@ def _load_parents_sync(parent_ids: set[str]) -> dict[str, ScoredChunk | None]:
     表现为“命中 N 块但回答完全用不到文档内容”。
     """
     from app.db.session import SyncSessionLocal
-    from app.models.entities import Chunk, Document
+    from app.models.entities import Chunk, Document, DocumentVersion
 
     try:
         with SyncSessionLocal() as session:
-            rows = session.execute(
-                select(Chunk, Document.title)
+            q = (
+                select(Chunk, Document.title, DocumentVersion.version,
+                       DocumentVersion.effective_from, DocumentVersion.effective_to)
                 .outerjoin(Document, Document.id == Chunk.doc_id)
+                .outerjoin(DocumentVersion, DocumentVersion.id == Chunk.version_id)
                 .where(Chunk.id.in_(list(parent_ids)))
-            ).all()
+            )
+            if allowed_doc_ids:
+                q = q.where(Chunk.doc_id.in_(list(allowed_doc_ids)))
+            rows = session.execute(q).all()
     except Exception:
         logger.exception("父块加载失败")
         return {pid: None for pid in parent_ids}
 
     out: dict[str, ScoredChunk | None] = {pid: None for pid in parent_ids}
-    for r, title in rows:
+    for r, title, version_no, eff_from, eff_to in rows:
         out[r.id] = ScoredChunk(chunk_id=r.id, content=r.content, token_count=r.token_count,
                                 doc_id=r.doc_id, doc_title=title or "",
                                 parent_id=r.parent_id, metadata=r.meta or {},
-                                page=(r.meta or {}).get("page"))
+                                page=(r.meta or {}).get("page"),
+                                version_id=r.version_id, version=version_no,
+                                effective_from=eff_from, effective_to=eff_to)
     return out
 
 

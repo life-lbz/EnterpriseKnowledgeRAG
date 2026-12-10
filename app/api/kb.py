@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_async_session
 from app.models.entities import KnowledgeBase
+from app.security.deps import require_admin, require_knowledge_manager
 
 router = APIRouter(prefix="/api/v1/knowledge-bases", tags=["knowledge-bases"])
 
@@ -44,7 +45,7 @@ class KBCreate(BaseModel):
         return v.strip()
 
 
-@router.post("")
+@router.post("", dependencies=[Depends(require_knowledge_manager)])
 async def create_kb(body: KBCreate, session: AsyncSession = Depends(get_async_session)):
     _validate_name(body.name, "知识库名称")
     kb = KnowledgeBase(name=body.name, retrieval_config=body.retrieval_config)
@@ -60,7 +61,7 @@ async def list_kbs(session: AsyncSession = Depends(get_async_session)):
     return [{"id": k.id, "name": k.name, "created_at": str(k.created_at)} for k in rows]
 
 
-@router.delete("/{kb_id}")
+@router.delete("/{kb_id}", dependencies=[Depends(require_admin)])
 async def delete_kb(kb_id: str, session: AsyncSession = Depends(get_async_session)):
     from app.models.entities import Document
 
@@ -84,7 +85,7 @@ class KBRename(BaseModel):
         return v.strip()
 
 
-@router.patch("/{kb_id}")
+@router.patch("/{kb_id}", dependencies=[Depends(require_knowledge_manager)])
 async def rename_kb(kb_id: str, body: KBRename, session: AsyncSession = Depends(get_async_session)):
     """重命名知识库（保留所有文档/版本/向量）。"""
     _validate_name(body.name, "知识库名称")

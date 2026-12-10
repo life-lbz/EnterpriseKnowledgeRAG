@@ -16,6 +16,7 @@ import time
 from dataclasses import dataclass, field
 
 from app.config import settings
+from app.security.permissions import AuthUser
 
 logger = logging.getLogger(__name__)
 
@@ -41,8 +42,11 @@ class ChatState:
     context: str = ""
     sub_queries: list[str] = field(default_factory=list)
     retry_count: int = 0
-    error_code: str | None = None          # RETRIEVAL_EMPTY / REFUSE
+    error_code: str | None = None          # RETRIEVAL_EMPTY / REFUSE / LOW_CONFIDENCE
+    refusal_reason: str | None = None
     latency_ms: int = 0
+    user: AuthUser | None = None
+    trace: dict = field(default_factory=dict)
 
 
 def build_graph():
@@ -54,21 +58,50 @@ def build_graph():
 
     g = StateGraph(dict)
 
+    def _assemble(s: ChatState, chunks: list) -> None:
+        allowed = {c.doc_id for c in chunks if c.doc_id}
+        s.context, s.used_chunks = assemble_context(
+            chunks, s.query, allowed_doc_ids=allowed or None
+        )
+
+    def _note_empty_reason(s: ChatState) -> None:
+        """候选被权限/发布态过滤掉时，拒答提示应区别于“知识库没有内容”。"""
+        f = s.trace.get("filter") or {}
+        if f.get("acl_or_publish_dropped", 0) > 0:
+            s.refusal_reason = "restricted"
+
+    def _relevance_gate(s: ChatState) -> None:
+        """证据不足判定：最高分低于阈值则拒答，不把兜底候选当作有依据。"""
+        if s.error_code or not s.used_chunks or s.route == "rule_search":
+            return
+        best = max(((c.rerank_score if c.rerank_score is not None else c.score) for c in s.used_chunks),
+                   default=None)
+        threshold = settings.retrieve.relevance.min_score
+        s.trace["relevance"] = {"best_score": best, "min_score": threshold}
+        if best is None or best < threshold:
+            logger.info("低相关度拒答 best=%s threshold=%.2f", best, threshold)
+            s.error_code = "LOW_CONFIDENCE"
+            s.refusal_reason = "low_relevance"
+            s.context = ""
+            s.used_chunks = []
+            s.trace["refusal"] = "low_relevance"
+
     async def node_router(state: dict) -> dict:
         s: ChatState = state["s"]
         if s.mode != "auto":
             s.route, s.confidence = _MODE2ROUTE.get(s.mode, "hybrid_search"), 1.0
         else:
             s.route, s.confidence = await router.classify(s.query)
+        s.trace["route"] = {"route": s.route, "confidence": s.confidence, "mode": s.mode}
         return {"s": s}
 
     async def node_rule(state: dict) -> dict:
         s: ChatState = state["s"]
-        hits, _law = await rule_search.rule_lookup(s.query, s.kb_ids)
+        hits, _law = await rule_search.rule_lookup(s.query, s.kb_ids, s.user)
         if hits:
             s.raw_chunks = list(hits)
             s.used_chunks = hits
-            s.context, s.used_chunks = assemble_context(hits, s.query)
+            _assemble(s, hits)
         else:
             s.route = "hybrid_search"  # 未命中降级（§5.2 ②）
         return {"s": s}
@@ -76,18 +109,20 @@ def build_graph():
     async def node_hybrid(state: dict) -> dict:
         s: ChatState = state["s"]
         t0 = time.time()
-        chunks = await hybrid_search(s.query, s.kb_ids)
+        chunks = await hybrid_search(s.query, s.kb_ids, user=s.user, trace=s.trace)
         s.raw_chunks = list(chunks)          # 保存原始命中
         s.used_chunks = chunks
         if chunks:
-            s.context, s.used_chunks = assemble_context(chunks, s.query)
+            _assemble(s, chunks)
             # 压缩检查：assemble 后如果被 merge/截断吃掉 >50%，用原始块重试
             if len(s.used_chunks) < len(chunks) * 0.5:
                 logger.warning(
                     "assemble 压缩过度: raw=%d used=%d, 用 raw_chunks 重试",
                     len(chunks), len(s.used_chunks),
                 )
-                s.context, s.used_chunks = assemble_context(s.raw_chunks, s.query)
+                _assemble(s, s.raw_chunks)
+        _note_empty_reason(s)
+        _relevance_gate(s)
         logger.info("hybrid %dms, raw=%d used=%d context_len=%d",
                     int((time.time() - t0) * 1000), len(s.raw_chunks),
                     len(s.used_chunks), len(s.context))
@@ -97,16 +132,20 @@ def build_graph():
 
     async def node_planner(state: dict) -> dict:
         s: ChatState = state["s"]
-        chunks, sub_queries = await planner.plan_and_search(s.query, s.kb_ids)
+        chunks, sub_queries = await planner.plan_and_search(
+            s.query, s.kb_ids, user=s.user, trace=s.trace
+        )
         s.sub_queries = sub_queries
         s.raw_chunks = list(chunks)
         s.used_chunks = chunks
         if chunks:
-            s.context, s.used_chunks = assemble_context(chunks, s.query)
+            _assemble(s, chunks)
             if len(s.used_chunks) < len(chunks) * 0.5:
                 logger.warning("planner assemble 压缩过度: raw=%d used=%d, 用 raw_chunks 重试",
                                len(chunks), len(s.used_chunks))
-                s.context, s.used_chunks = assemble_context(s.raw_chunks, s.query)
+                _assemble(s, s.raw_chunks)
+        _note_empty_reason(s)
+        _relevance_gate(s)
         return {"s": s}
 
     async def node_retry_or_refuse(state: dict) -> dict:
@@ -114,7 +153,8 @@ def build_graph():
         # 兜底：如果原始命中块不为空但 assemble 后空了，强制用 raw_chunks 重新 assemble
         if not s.used_chunks and s.raw_chunks:
             logger.warning("used_chunks 空但 raw_chunks=%d, 强制 assemble", len(s.raw_chunks))
-            s.context, s.used_chunks = assemble_context(s.raw_chunks, s.query)
+            _assemble(s, s.raw_chunks)
+            _relevance_gate(s)
             return {"s": s}
         if s.retry_count < settings.router.max_retry:
             from app.clients.model_services import llm_json
@@ -128,8 +168,11 @@ def build_graph():
             if rewrite.get("rewritten"):
                 s.query = str(rewrite["rewritten"])
             s.route = "hybrid_search"
+            s.trace.setdefault("retry", []).append({"count": s.retry_count, "rewritten": s.query})
             return {"s": s}
         s.error_code = "REFUSE"
+        s.refusal_reason = s.refusal_reason or "no_evidence"
+        s.trace["refusal"] = s.refusal_reason
         return {"s": s}
 
     def route_after_router(state: dict) -> str:
@@ -143,6 +186,9 @@ def build_graph():
 
     def after_retrieve(state: dict) -> str:
         s: ChatState = state["s"]
+        # 低相关度已明确拒答，不再进入改写重试
+        if s.error_code == "LOW_CONFIDENCE":
+            return "END_OK"
         # 如果 used_chunks 空但 raw_chunks 有（assemble 吃掉了），让 retry_or_refuse 强制恢复
         if not s.used_chunks and s.raw_chunks:
             return "retry"
@@ -178,13 +224,16 @@ _compiled = None
 
 
 async def run_retrieval(query: str, kb_ids: list[str], session_id: str | None,
-                        mode: str = "auto") -> ChatState:
+                        mode: str = "auto", user: AuthUser | None = None) -> ChatState:
     global _compiled
     if _compiled is None:
         _compiled = build_graph()
-    state = ChatState(query=query, kb_ids=kb_ids, session_id=session_id, mode=mode)
+    state = ChatState(query=query, kb_ids=kb_ids, session_id=session_id, mode=mode, user=user)
+    if settings.trace.enabled:
+        state.trace = {"mode": mode, "user": user.username if user else None}
     t0 = time.time()
     result = await _compiled.ainvoke({"s": state})
     s: ChatState = result["s"]
     s.latency_ms = int((time.time() - t0) * 1000)
+    s.trace["latency_ms"] = s.latency_ms
     return s

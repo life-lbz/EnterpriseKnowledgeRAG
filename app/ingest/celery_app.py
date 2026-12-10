@@ -9,7 +9,7 @@ from app.config import settings
 from app.observability import setup_logging
 
 celery_app = Celery(
-    "personal_rag",
+    "enterpriseknowledge",
     broker=settings.celery.broker_url,
     backend=settings.celery.result_backend,
     include=["app.ingest.tasks"],
@@ -31,6 +31,12 @@ celery_app.conf.update(
         "purge-archived-versions": {
             "task": "ingest.purge_archived",
             "schedule": crontab(hour=3, minute=0),
+            "options": {"queue": "high_priority"},
+        },
+        # 每 10 分钟检查一次定时生效/过期文档（可用 admin/publish-due 手动触发）
+        "publish-due-and-expire": {
+            "task": "governance.publish_due",
+            "schedule": crontab(minute="*/10"),
             "options": {"queue": "high_priority"},
         },
     },

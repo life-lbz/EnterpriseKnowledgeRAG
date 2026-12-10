@@ -23,7 +23,8 @@ def content_hash(data: bytes) -> str:
 
 def resolve_version(session: Session, kb_id: str, title: str, c_hash: str,
                     doc_id: str | None = None, doc_type: str = "general",
-                    version_policy: str | None = None) -> tuple[Document, DocumentVersion, bool]:
+                    version_policy: str | None = None,
+                    governance: dict | None = None) -> tuple[Document, DocumentVersion, bool]:
     """版本判定（§3.1.5）：返回 (document, version, created)。
     - 显式 doc_id → 指定文档
     - 无匹配 → 新文档 v1
@@ -31,6 +32,7 @@ def resolve_version(session: Session, kb_id: str, title: str, c_hash: str,
     - hash 不同 → 新版本 version+1
     - version_policy：replace（覆盖式，旧版标记 archived 后续清理）/ coexist（并存式，所有版本可召回）
       仅在新文档创建时生效；已有文档的后续上传沿用原 policy。
+    - governance：责任部门/维护人/适用对象/可见范围/生效时间等治理字段（仅覆盖显式提供的键）
     """
     if doc_id:
         doc = session.get(Document, doc_id)
@@ -46,6 +48,10 @@ def resolve_version(session: Session, kb_id: str, title: str, c_hash: str,
             session.add(doc)
             session.flush()
 
+    deferred: dict = {}
+    if governance:
+        deferred = _apply_governance(session, doc, governance)
+
     latest = session.execute(
         select(DocumentVersion).where(DocumentVersion.doc_id == doc.id)
         .order_by(DocumentVersion.version.desc()).limit(1)
@@ -54,11 +60,18 @@ def resolve_version(session: Session, kb_id: str, title: str, c_hash: str,
     if latest and latest.content_hash == c_hash:
         return doc, latest, False  # 幂等：同内容已入库
 
+    explicit_dates = bool(governance and (
+        "effective_from" in governance or "effective_to" in governance
+    ))
     new_version = DocumentVersion(
         doc_id=doc.id,
         version=(latest.version + 1) if latest else 1,
         content_hash=c_hash,
         status="processing",
+        # 生效时间绑定在版本上：旧版继续按原日期生效，新版到生效日再切换
+        effective_from=deferred.get("effective_from", doc.effective_from),
+        effective_to=deferred.get("effective_to", doc.effective_to),
+        meta={"governance_dates": explicit_dates},
     )
     session.add(new_version)
     session.flush()
@@ -67,6 +80,51 @@ def resolve_version(session: Session, kb_id: str, title: str, c_hash: str,
 
 def _policy_for(doc_type: str) -> str:
     return settings.ingest.version.policy_by_doc_type.get(doc_type, settings.ingest.version.default_policy)
+
+
+_GOVERNANCE_FIELDS = (
+    "owner_id", "department", "audience", "visibility",
+    "allowed_roles", "allowed_departments",
+    "effective_from", "effective_to", "supersedes_doc_id",
+)
+
+
+def _apply_governance(session: Session, doc: Document, governance: dict) -> dict:
+    """只覆盖显式提供的字段，避免未填写项把已有治理信息清空。
+
+    已有生效版本时，新的生效/失效日期不立即写回文档（否则旧版本会提前被日期过滤掉），
+    而是返回给调用方绑定到新版本，待发布时再镜像到文档。
+    """
+    has_active = session.execute(
+        select(DocumentVersion.id).where(
+            DocumentVersion.doc_id == doc.id,
+            DocumentVersion.status == "active",
+        ).limit(1)
+    ).first() is not None
+    keep_old = has_active and doc.publish_status == "published"
+    deferred: dict = {}
+    for key in _GOVERNANCE_FIELDS:
+        if key not in governance:
+            continue
+        value = governance[key]
+        if key in ("allowed_roles", "allowed_departments"):
+            value = list(value or [])
+        if key in ("effective_from", "effective_to"):
+            value = _parse_iso_date(value)
+            if keep_old:
+                deferred[key] = value
+                continue
+        setattr(doc, key, value)
+    return deferred
+
+
+def _parse_iso_date(value):
+    if isinstance(value, str) and value.strip():
+        try:
+            return date.fromisoformat(value.strip()[:10])
+        except ValueError:
+            return None
+    return value
 
 
 def promote_version(session: Session, doc: Document, version: DocumentVersion, chunk_count: int) -> None:
