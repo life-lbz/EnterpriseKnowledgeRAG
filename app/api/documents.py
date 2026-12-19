@@ -40,7 +40,7 @@ ALLOWED_MIME = {
     "application/pdf", "application/msword",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 }
-# 文件头魔数（H3）：防止把 .exe 改名为 .txt 绕过扩展名校验
+# 文件头魔数：防止把 .exe 改名为 .txt 绕过扩展名校验
 _MAGIC_BYTES = {
     ".pdf": (b"%PDF-",),
     ".docx": (b"PK\x03\x04",),

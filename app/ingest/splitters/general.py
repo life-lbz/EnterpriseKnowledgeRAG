@@ -1,7 +1,4 @@
-"""general 父子切分器：child=256/parent=1024/overlap=0.1，中文断句感知，标题路径前置。
-
-同时承担 paper(hierarchy)/book(group) 结构切分（StructureSplitter 复用本模块）。
-"""
+"""general 父子切分器：child=256/parent=1024/overlap=0.1，中文断句感知，标题路径前置。"""
 from __future__ import annotations
 
 from app.ingest.parsers.base import Block, ParsedDocument
@@ -136,16 +133,7 @@ def _apply_table_context(children: list[Chunk], window: int) -> None:
         c.metadata["context_text"] = f"{c.content}\n【上下文】{ctx.strip()}" if ctx.strip() else c.content
 
 
-# ---------- 结构切分（paper: hierarchy / book: group）----------
-def split_structure(doc: ParsedDocument, doc_id: str, mode: str = "hierarchy") -> tuple[list[Chunk], list[Chunk]]:
-    """hierarchy: 块带完整父标题路径；group: 相邻小节合并成组。"""
-    children, parents = split_general(doc, doc_id)
-    if mode == "group":
-        for c in children:
-            c.content = c.content  # group 模式下 general 的分组累积已近似小节合并
-    return children, parents
-
-
+# ---------- 其他模板 ----------
 def split_qa(doc: ParsedDocument, doc_id: str) -> tuple[list[Chunk], list[Chunk]]:
     """问答对成块：识别 Q/A 结构（**问** / 答：或 Q:/A:）。"""
     import re

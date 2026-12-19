@@ -1,9 +1,9 @@
-"""生成器：prompt 模板 + 引用映射 + 反思重试。
+"""生成器：prompt 模板 + 引用映射 + 反思判据。
 
-引用策略（v2）：
-- LLM 正常回答，**不在正文里插 [n]**；引用溯源统一在答案结尾由前端展示
-- citations 直接取自 used_chunks（assemble 阶段就知道喂了哪些块），
-  不再靠正则从 LLM 输出里抠 [n]（LLM 常漏标/错标/乱标）
+引用策略：
+- LLM 正常回答，不在正文里插 [n]；引用溯源统一在答案结尾由前端展示
+- citations 直接取自 used_chunks（assemble 阶段已知喂了哪些块），
+  不靠正则从 LLM 输出里抠 [n]（LLM 常漏标/错标/乱标）
 """
 from __future__ import annotations
 
@@ -77,14 +77,6 @@ def extract_citations(answer: str, used: list[ScoredChunk]) -> list[dict]:
         }
         for i, c in enumerate(deduped)
     ]
-
-
-def quality_ok(answer: str, used: list[ScoredChunk]) -> bool:
-    """反思判据：有块 + 有实质内容（不只是拒答语）。"""
-    if not used or not answer.strip():
-        return False
-    refuse_phrases = ("根据现有知识库内容无法回答", "无法回答", "不清楚")
-    return not any(p in answer for p in refuse_phrases)
 
 
 async def generate_stream(context: str, query: str, history: str = ""):

@@ -1,4 +1,4 @@
-"""基础测试（M8）：不依赖 PG/Redis/Milvus/模型服务，聚焦纯函数与 API 参数校验。
+"""基础测试：不依赖 PG/Redis/Milvus/模型服务，聚焦纯函数与 API 参数校验。
 
 运行：pytest -q
 """
@@ -74,7 +74,7 @@ def test_chat_rejects_unknown_kb(monkeypatch):
 
 
 def test_auth_middleware(monkeypatch):
-    """L5: 开启鉴权后业务接口需 token，/health 保持公开。"""
+    """开启鉴权后业务接口需 token，/health 保持公开。"""
     monkeypatch.setattr(settings.auth, "enabled", True)
     monkeypatch.setattr(settings.auth, "tokens", ["secret-token"])
     with TestClient(app) as client:

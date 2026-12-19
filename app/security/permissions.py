@@ -30,7 +30,7 @@ _REVIEW_ROLES = (ROLE_ADMIN, ROLE_REVIEWER, ROLE_KNOWLEDGE_MANAGER)
 
 @dataclass(frozen=True)
 class AuthUser:
-    """请求级用户身份（static token 兼容旧前端，按管理员处理）。"""
+    """请求级用户身份（静态 token 用户按管理员处理）。"""
 
     id: str | None
     username: str

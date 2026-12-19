@@ -1,13 +1,9 @@
-"""配置加载：config.yaml ← 环境变量(RAG_前缀) ← .env；yaml 内 ${VAR} 占位符用环境变量替换。
-
-依据《RAG系统基本配置文档.md》§1 配置管理约定。
-"""
+"""配置加载：config.yaml ← 环境变量(RAG_前缀) ← .env；yaml 内 ${VAR} 占位符用环境变量替换。"""
 from __future__ import annotations
 
 import os
 import re
 from pathlib import Path
-from typing import Any
 
 import yaml
 from dotenv import load_dotenv
@@ -58,11 +54,11 @@ class BootstrapAdminConfig(BaseModel):
 
 
 class AuthConfig(BaseModel):
-    """身份与权限：本地账号 + HMAC 签名 token；静态 tokens 兼容旧前端并视为管理员。"""
+    """身份与权限：本地账号 + HMAC 签名 token；静态 tokens 用于临时联调，视为管理员。"""
 
     enabled: bool = False
     tokens: list[str] = Field(default_factory=list)
-    secret: str = ""                       # token 签名密钥；prod 必须通过 AUTH_SECRET 注入
+    secret: str = ""                       # token 签名密钥；prod 通过 RAG_AUTH__SECRET 注入
     token_ttl_seconds: int = 43200         # 默认 12 小时
     bootstrap_admin: BootstrapAdminConfig = Field(default_factory=BootstrapAdminConfig)
 
@@ -76,17 +72,10 @@ class PostgresConfig(BaseModel):
 class MilvusConfig(BaseModel):
     uri: str = "http://localhost:19530"
     text_collection: str = "kb_chunks"
-    image_collection: str = "kb_images"
 
 
 class RedisConfig(BaseModel):
     url: str = ""
-
-
-class Neo4jConfig(BaseModel):
-    uri: str = "bolt://localhost:7687"
-    auth: list[str] = Field(default_factory=lambda: ["neo4j", ""])
-    enabled: bool = False
 
 
 class MinioConfig(BaseModel):
@@ -149,18 +138,11 @@ class AutoQuestionConfig(BaseModel):
     enabled: bool = True
     questions_per_chunk: int = 3
     queue: str = "low_priority"
-    concurrency: int = 4  # M1: 并发生成问题的最大在途请求数
-
-
-class AutoKeywordConfig(BaseModel):
-    enabled: bool = False
-    topn: int = 5
+    concurrency: int = 4  # 并发生成问题的最大在途请求数
 
 
 class EnhanceConfig(BaseModel):
     auto_question: AutoQuestionConfig = Field(default_factory=AutoQuestionConfig)
-    auto_keyword: AutoKeywordConfig = Field(default_factory=AutoKeywordConfig)
-    augmented_context: dict[str, Any] = Field(default_factory=lambda: {"enabled": False})
 
 
 class VersionConfig(BaseModel):
@@ -171,7 +153,6 @@ class VersionConfig(BaseModel):
 
 class IngestConfig(BaseModel):
     upload_max_mb: int = 100
-    task_retry_max: int = 3
     cache: IngestCacheConfig = Field(default_factory=IngestCacheConfig)
     splitter: SplitterConfig = Field(default_factory=SplitterConfig)
     enhance: EnhanceConfig = Field(default_factory=EnhanceConfig)
@@ -191,7 +172,6 @@ class RetrieveRerankConfig(BaseModel):
 
 class RetrieveCacheConfig(BaseModel):
     query_embedding_ttl: int = 3600
-    query_result_ttl: int = 600
 
 
 class RelevanceConfig(BaseModel):
@@ -208,11 +188,8 @@ class TermsConfig(BaseModel):
 
 class RetrieveConfig(BaseModel):
     per_channel_top_k: int = 100
-    vector_score_threshold: float | None = None
     fusion: FusionConfig = Field(default_factory=FusionConfig)
-    kb_boost: dict[str, float] = Field(default_factory=dict)
     rerank: RetrieveRerankConfig = Field(default_factory=RetrieveRerankConfig)
-    version_filter: str = "searchable_only"
     cache: RetrieveCacheConfig = Field(default_factory=RetrieveCacheConfig)
     relevance: RelevanceConfig = Field(default_factory=RelevanceConfig)
     terms: TermsConfig = Field(default_factory=TermsConfig)
@@ -223,7 +200,6 @@ class AssembleConfig(BaseModel):
     max_output: int = 1024
     prompt_overhead: int = 800
     merge_sibling_chunks: bool = True
-    truncation: str = "keep_head_tail"
 
 
 class PublishConfig(BaseModel):
@@ -243,7 +219,6 @@ class FeedbackConfig(BaseModel):
 
 class TraceConfig(BaseModel):
     enabled: bool = True
-    keep_candidates: int = 50               # trace 中保留的候选数上限（只存 id/分数，不存原文）
 
 
 class RouterConfig(BaseModel):
@@ -251,11 +226,6 @@ class RouterConfig(BaseModel):
     confidence_threshold: float = 0.6
     max_retry: int = 2
     planner_max_steps: int = 4
-
-
-class LawConfig(BaseModel):
-    default_status_filter: str = "现行有效"
-    graph_enabled: bool = False
 
 
 class CeleryQueueConfig(BaseModel):
@@ -288,7 +258,6 @@ class AppConfig(BaseModel):
     postgres: PostgresConfig = Field(default_factory=PostgresConfig)
     milvus: MilvusConfig = Field(default_factory=MilvusConfig)
     redis: RedisConfig = Field(default_factory=RedisConfig)
-    neo4j: Neo4jConfig = Field(default_factory=Neo4jConfig)
     minio: MinioConfig = Field(default_factory=MinioConfig)
     models: ModelsConfig = Field(default_factory=ModelsConfig)
     ingest: IngestConfig = Field(default_factory=IngestConfig)
@@ -298,7 +267,6 @@ class AppConfig(BaseModel):
     feedback: FeedbackConfig = Field(default_factory=FeedbackConfig)
     trace: TraceConfig = Field(default_factory=TraceConfig)
     router: RouterConfig = Field(default_factory=RouterConfig)
-    law: LawConfig = Field(default_factory=LawConfig)
     celery: CeleryConfig = Field(default_factory=CeleryConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
 
@@ -333,10 +301,10 @@ def build_config() -> AppConfig:
 
 settings = build_config()
 
-# prod 下强制校验必填项与密钥非默认值（§1 配置管理约定）
+# prod 下强制校验必填项与密钥非默认值
 # 本地开发默认密钥集合：prod 环境一旦命中直接拒绝启动
 _KNOWN_DEFAULT_SECRETS = {
-    "rag_local_pwd", "redis_local_pwd", "minioadmin", "neo4j_local_pwd",
+    "rag_local_pwd", "redis_local_pwd", "minioadmin",
     "postgres", "password", "changeme", "xxx", "",
 }
 if settings.env == "prod":
@@ -345,9 +313,7 @@ if settings.env == "prod":
         "REDIS_PASSWORD": os.environ.get("REDIS_PASSWORD"),
         "MINIO_ACCESS_KEY": os.environ.get("MINIO_ACCESS_KEY"),
         "MINIO_SECRET_KEY": os.environ.get("MINIO_SECRET_KEY"),
-        "NEO4J_PASSWORD": os.environ.get("NEO4J_PASSWORD"),
     }
-    # 前 4 项为必填；Neo4j 密码仅在启用时要求非默认值
     _required_keys = ("PG_PASSWORD", "REDIS_PASSWORD", "MINIO_ACCESS_KEY", "MINIO_SECRET_KEY")
     missing = [k for k in _required_keys if not _secrets[k]]
     weak = [k for k, v in _secrets.items() if v and v.lower() in _KNOWN_DEFAULT_SECRETS]

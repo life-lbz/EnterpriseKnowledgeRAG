@@ -1,4 +1,4 @@
-"""PostgreSQL ORM 模型，依据《RAG系统方案设计文档.md》§4.1 与《企业知识库优化方案》。"""
+"""PostgreSQL ORM 模型。"""
 from __future__ import annotations
 
 import uuid

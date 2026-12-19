@@ -1,6 +1,6 @@
-"""多路入库（StoreWriter）：PG(chunks) 成功后再写 Milvus(向量)，失败补偿任务兜底（§3.1.1 store）。
+"""多路入库：先写 PG chunks，再写 Milvus 向量。
 
-写入时 searchable=false（灰度），全链成功后由版本管理模块原子切换。
+写入时 searchable=false，全链成功后由版本管理模块原子切换检索可见性。
 """
 from __future__ import annotations
 
@@ -159,7 +159,7 @@ def write_milvus(session: Session, kb_id: str, doc_type: str, version_id: str,
         q_index[cid] = idxs
         question_texts.extend(qs if qs else [c.content])  # 无问题向量时占位(与正文同)
 
-    # M2: 正文 + 问题合并成一次 embedding 调用（按 batch_size 内部切批），减少网络往返
+    # 正文与问题合并成一次 embedding 调用（按 batch_size 内部切批），减少网络往返
     all_texts = content_texts + question_texts
     if all_texts:
         all_dense, all_sparse = embed_texts_sync(all_texts)
@@ -201,7 +201,7 @@ def write_milvus(session: Session, kb_id: str, doc_type: str, version_id: str,
 
 
 def reindex_chunks(kb_id: str, doc_type: str, chunks: list[Chunk]) -> int:
-    """为指定 PG chunks 补写 Milvus 向量（H6：回滚后覆盖度校验发现缺失时调用）。"""
+    """为指定 PG chunks 补写 Milvus 向量（回滚后覆盖度校验发现缺失时调用）。"""
     from app.clients import milvus_client
     from app.ingest.embedder import embed_texts_sync
 

@@ -1,4 +1,4 @@
-"""Celery 应用：高低优先级队列分离（§7 部署设计）。"""
+"""Celery 应用：高低优先级队列分离与定时任务配置。"""
 from __future__ import annotations
 
 from celery import Celery
@@ -45,5 +45,5 @@ celery_app.conf.update(
 
 @celery_setup_logging.connect
 def _configure_worker_logging(**_kwargs) -> None:
-    """L4: worker 日志与 API 同一格式（含 request_id），落 logs/celery-*.log。"""
+    """worker 日志与 API 保持同一格式（含 request_id），写入 logs/celery-*.log。"""
     setup_logging(settings.logging.level, log_name="celery")

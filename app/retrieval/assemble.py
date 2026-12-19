@@ -1,4 +1,4 @@
-"""token 预算组装 + 父子块合并（§5.4 算法 + §3.3 优化点）。"""
+"""token 预算组装与父子块合并。"""
 from __future__ import annotations
 
 import logging
@@ -16,9 +16,11 @@ logger = logging.getLogger(__name__)
 def assemble_context(reranked: list[ScoredChunk], query: str, history: str = "",
                      allowed_doc_ids: set[str] | None = None) -> tuple[str, list[ScoredChunk]]:
     """返回 (context_text, 实际使用的 chunks)。
-    预算 = 窗口 − max_output − query − history − prompt模板预留（§5.4）。
-    末篇超预算: 保头尾截中间（keep_head_tail）。
-    allowed_doc_ids 非空时，父块加载只允许命中这些文档，避免上下文越权。"""
+
+    预算 = 窗口 − max_output − query − history − prompt 模板预留。
+    末篇超预算时保留头尾、截断中间（keep_head_tail）。
+    allowed_doc_ids 非空时，父块加载只允许命中这些文档，避免上下文越权。
+    """
     from app.ingest.tokenizer import count_tokens
 
     a = settings.assemble
@@ -47,7 +49,7 @@ def assemble_context(reranked: list[ScoredChunk], query: str, history: str = "",
 
 def _merge_siblings(reranked: list[ScoredChunk],
                     allowed_doc_ids: set[str] | None = None) -> list[ScoredChunk]:
-    """同一父块的多个子块被命中时，合并返回父块（LlamaIndex AutoMerging, 配置级开关）。"""
+    """同一父块的多个子块被命中时，合并返回父块（LlamaIndex AutoMerging，配置级开关）。"""
     parent_counter = Counter(c.parent_id for c in reranked if c.parent_id)
     need_parents = {c.parent_id for c in reranked if c.parent_id and parent_counter[c.parent_id] >= 2}
     parent_map = _load_parents_sync(need_parents, allowed_doc_ids) if need_parents else {}

@@ -1,9 +1,8 @@
-"""法规领域插件：LawParser 正则锚点识别编/章/节/条/款/项，重建条文树。
+"""法规解析插件：正则锚点识别编/章/节/条/款/项，重建条文树。
 
-依据《RAG系统方案设计文档.md》§3.3：
-- 编/章/节 → heading 块；条 → text 块（一条一块，不切），款/项随条
-- 条内引用、跨法引用正则抽取 → 写入块 metadata（供 Neo4j 图谱，三期）
-- 元数据扩展：law_name / effective_date / article_no 等
+  - 编/章/节 → heading 块；条 → text 块（一条一块，不切）；款/项随条
+  - 条内引用、跨法引用正则抽取后写入块 metadata
+  - 元数据扩展：law_name / effective_date / article_no 等
 """
 from __future__ import annotations
 

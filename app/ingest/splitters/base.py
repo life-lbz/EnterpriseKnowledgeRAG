@@ -1,4 +1,4 @@
-"""切分输出统一结构：Chunk（依据《RAG系统方案设计文档.md》§3.1.3）。"""
+"""切分输出的统一结构：Chunk。"""
 from __future__ import annotations
 
 import hashlib
@@ -9,7 +9,7 @@ from app.ingest.tokenizer import count_tokens
 
 
 def make_chunk_id(version_id: str, content: str) -> str:
-    """hash(version_id + content)：同版本重跑可去重，跨版本内容相同也不冲突(P0-1)。"""
+    """hash(version_id + content)：同版本重跑可去重，跨版本内容相同也不冲突。"""
     return hashlib.sha256(f"{version_id}:{content}".encode()).hexdigest()
 
 

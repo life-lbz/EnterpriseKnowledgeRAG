@@ -66,7 +66,7 @@ class IdentityMiddleware:
 
 
 class RequestContextMiddleware:
-    """L4: 为每个请求建立 request_id 上下文并回写响应头，日志自动带上它。"""
+    """为每个请求建立 request_id 上下文并回写响应头，日志自动带上它。"""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app

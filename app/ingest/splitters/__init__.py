@@ -1,4 +1,4 @@
-"""切分模板注册表：doc_type → 模板映射（config: ingest.splitter.map，§3.1.3）。"""
+"""切分模板注册表：doc_type → 模板映射（config: ingest.splitter.map）。"""
 from __future__ import annotations
 
 import logging
@@ -6,7 +6,7 @@ import logging
 from app.ingest.parsers.base import ParsedDocument
 
 from .base import Chunk
-from .general import split_general, split_page, split_qa, split_structure, split_table, split_email
+from .general import split_general, split_page, split_qa, split_table, split_email
 from .law_splitter import split_law
 from ..config_ingest import get_default_splitter, get_splitter_map
 
@@ -16,8 +16,6 @@ SPLITTER_REGISTRY = {
     "general": split_general,
     "qa": split_qa,
     "table": split_table,
-    "paper": lambda doc, doc_id: split_structure(doc, doc_id, mode="hierarchy"),
-    "book": lambda doc, doc_id: split_structure(doc, doc_id, mode="group"),
     "law": split_law,
     "email": split_email,
     "presentation": split_page,

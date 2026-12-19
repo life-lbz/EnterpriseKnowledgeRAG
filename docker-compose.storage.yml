@@ -1,5 +1,5 @@
 # docker-compose.storage.yml
-# 容器统一命名 EnterpriseKnowledgeRAG-*；镜像优先复用本机已有(pgvector/redis/minio)，缺失的(etcd/milvus/neo4j)走 daocloud 加速拉取
+# 存储层容器；镜像优先复用本机已有，缺失的走 daocloud 加速拉取
 services:
   postgres:
     container_name: EnterpriseKnowledgeRAG-Postgres
@@ -55,20 +55,8 @@ services:
     depends_on: [etcd, minio]
     restart: unless-stopped
 
-  # Neo4j 可选（法规引用图谱，三期再启）
-  neo4j:
-    container_name: EnterpriseKnowledgeRAG-Neo4j
-    image: docker.m.daocloud.io/library/neo4j:5          # 本机没有, 三期启用时再拉取
-    environment:
-      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD}
-    volumes: [neo4j_data:/data]
-    ports: ["7687:7687", "7474:7474"]
-    restart: unless-stopped
-    profiles: ["graph"]      # 只在需要时: docker compose --profile graph up -d
-
 volumes:
   pg_data:
   etcd_data:
   minio_data:
   milvus_data:
-  neo4j_data:

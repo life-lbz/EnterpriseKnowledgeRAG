@@ -1,4 +1,4 @@
-"""PDF 解析：原生文字层直提（pdfplumber），扫描件 OCR 一期不启用（留 TODO）。
+"""PDF 解析：原生文字层直提（pdfplumber），扫描件 OCR 暂未启用。
 
 输出 Block 序列：heading（按字号聚类判定）/ text / table(HTML)。
 """

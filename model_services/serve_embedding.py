@@ -1,4 +1,4 @@
-"""serve_embedding.py —— BGE-M3，同时输出稠密+稀疏向量（CPU, 方案E）。
+"""BGE-M3 embedding 服务：同时输出稠密与稀疏向量（CPU）。
 
 启动: python model_services/serve_embedding.py   (:8001)
 """
@@ -21,7 +21,7 @@ from pydantic import BaseModel
 
 _DEFAULT_MODEL_DIR = Path(__file__).resolve().parent.parent / "models" / "bge-m3"
 MODEL_DIR = os.environ.get("BGE_M3_DIR", str(_DEFAULT_MODEL_DIR))
-USE_FP16 = os.environ.get("BGE_USE_FP16", "0") == "1"  # 本机显存留给LLM, 默认CPU fp32
+USE_FP16 = os.environ.get("BGE_USE_FP16", "0") == "1"  # 默认 CPU fp32，GPU 部署时置 1
 PORT = int(os.environ.get("EMBED_PORT", "8001"))
 
 @asynccontextmanager

@@ -1,4 +1,4 @@
-"""统一中间表示（IR）与解析器协议，依据《RAG系统方案设计文档.md》§3.1.2。"""
+"""统一中间表示（IR）与解析器协议。"""
 from __future__ import annotations
 
 from typing import Literal, Protocol

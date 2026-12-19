@@ -1,7 +1,7 @@
 """数据库会话：FastAPI 用 async engine，Celery worker 用 sync engine（threads 池）。"""
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator, Generator
+from collections.abc import AsyncGenerator
 
 from sqlalchemy import create_engine
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -23,8 +23,3 @@ SyncSessionLocal = sessionmaker(bind=sync_engine, class_=Session, expire_on_comm
 async def get_async_session() -> AsyncGenerator[AsyncSession, None]:
     async with AsyncSessionLocal() as session:
         yield session
-
-
-def get_sync_session() -> Generator[Session, None, None]:
-    """Celery 任务内使用（with 语句）。"""
-    return SyncSessionLocal()

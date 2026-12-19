@@ -1,13 +1,10 @@
-"""四通道路由：直答/规则检索/模型检索(混合)/多跳。路由依据=通道自然语言描述（注册制）。
+"""四通道路由：直答 / 规则检索 / 混合检索 / 多跳。路由依据是通道自然语言描述。
 
-依据《RAG系统方案设计文档.md》§3.2.1、《架构文档》§3.4。
-
-v2 路由策略（通用化，不局限于简历/特定知识库）：
+策略：
   1. 明显闲聊（寒暄、过短）→ 直接 direct_answer，跳过 LLM
   2. LLM 正常分类四通道
-  3. hard_fallback 只做"纠偏"——当 LLM 给出 direct_answer 时，检查是否包含事实性问句标记，
-     如果有则降级为 hybrid（防止 LLM 小模型把事实问句误判为闲聊）
-  4. 置信度不足 / 通道非法 → 兜底 hybrid_search
+  3. LLM 给出 direct_answer 时做纠偏：包含事实性问句标记则降级为 hybrid
+  4. 置信度不足或通道非法 → 兜底 hybrid_search
 """
 from __future__ import annotations
 
@@ -104,8 +101,8 @@ async def classify(query: str) -> tuple[str, float]:
         route = "hybrid_search"
         confidence = 0.5
 
-    # ===== hard_fallback 纠偏区 =====
-    # 核心原则：只要有任何理由怀疑 LLM 误判了 direct_answer，就降级到 hybrid_search
+    # ===== 纠偏区 =====
+    # 只要有任何理由怀疑 LLM 误判了 direct_answer，就降级到 hybrid_search
     if route == "direct_answer":
         downgrade = False
         if confidence < 0.9:

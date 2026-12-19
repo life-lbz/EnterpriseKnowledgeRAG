@@ -1,13 +1,12 @@
-"""Milvus 客户端封装：按业务知识库自动切 database（§4.2 架构）。
+"""Milvus 客户端封装：按业务知识库自动切 database。
 
-核心设计：
-  - 每个业务 KB 映射到 Milvus 的一个 database，database 名 = kb_{kb_id 前 12 位}
+  - 每个业务 KB 映射到 Milvus 的一个 database，database 名 = kb_{kb_id 前 16 位}
   - 同一 database 内只有一个 collection：kb_chunks（schema 统一）
   - 首次遇到新 KB 时自动 create_database + create_collection + load
-  - 所有 public 函数签名加 kb_id 参数，内部自动切 db
-  - 缓存：{kb_id: (db_name, MilvusClient)}，避免每次重建连接
+  - 所有 public 函数带 kb_id 参数，内部自动切 db
+  - 缓存 {kb_id: (db_name, MilvusClient)}，避免重复建连接
 
-Collection schema（《RAG系统方案设计文档.md》§4.2）：
+Collection schema：
   chunk_id VARCHAR PK / doc_id / kb_id / doc_type
   dense_vector 1024d HNSW COSINE / question_vector 1024d HNSW COSINE / sparse_vector SPARSE_FLOAT_VECTOR
 """
@@ -15,8 +14,6 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any
-
 from pymilvus import CollectionSchema, DataType, FieldSchema, MilvusClient
 from pymilvus.milvus_client.index import IndexParams
 
@@ -32,11 +29,6 @@ _collection_name = "kb_chunks"
 
 
 # ---------- db / collection 生命周期 ----------
-
-def _sanitize(s: str) -> str:
-    """转成合法的 Milvus db_name / partition_name（只留字母数字下划线）。"""
-    return re.sub(r"[^A-Za-z0-9_]", "_", s)
-
 
 def _db_name_for_kb(kb_id: str) -> str:
     """kb_id → db_name，格式 kb_{前16位hex}，确保字母数字合法。"""
@@ -166,7 +158,7 @@ def _search(kb_id: str, vector, field: str, top_k: int, filter_expr: str | None,
 
 
 def existing_chunk_ids(kb_id: str, ids: list[str]) -> set[str]:
-    """返回给定 chunk_id 中已存在于 Milvus 的集合（H6 回滚向量覆盖度校验）。"""
+    """返回给定 chunk_id 中已存在于 Milvus 的集合（回滚后向量覆盖度校验）。"""
     if not ids:
         return set()
     _db_name, client = _ensure_kb_db(kb_id)
@@ -191,15 +183,3 @@ def delete_by_ids(kb_id: str, ids: list[str]) -> None:
     _db_name, client = _ensure_kb_db(kb_id)
     id_list = ", ".join(f'"{i}"' for i in ids)
     client.delete(collection_name=_collection_name, filter=f"chunk_id in [{id_list}]")
-
-
-def collection_stats(kb_id: str) -> dict[str, Any]:
-    _db_name, client = _ensure_kb_db(kb_id)
-    info = client.get_collection_stats(collection_name=_collection_name)
-    return {"num_entities": info.get("row_count", 0), "db_name": _db_name}
-
-
-def list_kb_dbs() -> list[str]:
-    """列出所有按 KB 创建的 Milvus database（用于运维/迁移）。"""
-    root = MilvusClient(uri=settings.milvus.uri, db_name="default")
-    return [db for db in root.list_databases() if db.startswith("kb_")]

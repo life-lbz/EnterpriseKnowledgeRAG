@@ -1,4 +1,4 @@
-"""serve_rerank.py —— bge-reranker-base（方案E选定, CPU）。
+"""bge-reranker-base 重排服务（CPU）。
 
 启动: python model_services/serve_rerank.py   (:8002)
 注意: 必须用模型收 body（pydantic），标量参数会被 FastAPI 解析为查询参数导致 422。

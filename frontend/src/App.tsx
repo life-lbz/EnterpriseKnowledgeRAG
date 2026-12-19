@@ -20,7 +20,7 @@ import Sidebar from "./components/Sidebar";
 import { ConfirmDialog, ModalShell, PromptDialog, Toast } from "./components/Modal";
 import { IconUpload } from "./components/Icons";
 
-/** 开发环境才输出错误日志，生产不把细节打到 console（L2）。 */
+/** 仅开发环境输出错误日志，生产不把细节打到 console。 */
 const logError = (...args: unknown[]) => {
   if (import.meta.env.DEV) console.error(...args);
 };

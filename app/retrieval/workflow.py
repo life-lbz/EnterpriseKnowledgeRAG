@@ -1,13 +1,11 @@
-"""LangGraph 在线检索状态机（§3.2.1）：编排"路由→检索→组装"段。
+"""LangGraph 在线检索状态机：编排路由 → 检索 → 组装。
 
 生成段由 API 层流式执行（SSE 增量直通前端）；本图负责：
 query → router → direct(标记) / rule(精确命中) / hybrid / planner(multi_hop)
 反思：检索为空 → 改写重试 ≤ max_retry → 仍失败 REFUSE。
 
-修复：assemble 阶段（父子块合并、预算截断）可能把原始命中块大幅压缩，
-导致 used_chunks 过少、context 太泛，LLM 拒答 "根据现有知识库内容无法回答"。
-解决：ChatState 保留 raw_chunks（原始命中），assemble 后如果 used_chunks 被
-压缩超过 50%，用 raw_chunks 重新组装，保证多样性。
+assemble 阶段（父子块合并、预算截断）可能把原始命中块大幅压缩，导致 used_chunks
+过少、context 太泛。ChatState 因此保留 raw_chunks，组装后压缩超过 50% 时用原始命中重新组装。
 """
 from __future__ import annotations
 
@@ -103,7 +101,7 @@ def build_graph():
             s.used_chunks = hits
             _assemble(s, hits)
         else:
-            s.route = "hybrid_search"  # 未命中降级（§5.2 ②）
+            s.route = "hybrid_search"  # 未命中，降级到混合检索
         return {"s": s}
 
     async def node_hybrid(state: dict) -> dict:

@@ -1,7 +1,6 @@
-"""块级增强：auto_question（P0 核心项）——LLM 为每块生成 1-3 个"该块能回答的问题"。
+"""块级增强：调用 LLM 为每个文本块生成 1-3 个可由该块回答的问题。
 
-问题随块入库建向量，检索时与正文双路召回后融合（架构文档 §2.3）。
-走 Celery 闲时队列（low_priority）。
+生成的问题与正文一起向量化入库，检索时与正文双路召回后融合。
 """
 from __future__ import annotations
 
@@ -32,7 +31,7 @@ async def generate_questions(content: str) -> list[str]:
 
 
 async def generate_questions_batch(contents: list[str], concurrency: int = 4) -> list[list[str]]:
-    """并发生成（M1）：信号量限制在途请求数，避免逐块串行带来的线性耗时。"""
+    """并发生成：用信号量限制在途请求数，避免逐块串行带来的线性耗时。"""
     if not contents:
         return []
     sem = asyncio.Semaphore(max(1, concurrency))

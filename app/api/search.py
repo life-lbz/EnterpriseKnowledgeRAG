@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.db.session import get_async_session
 from app.models.entities import Chunk, Document, DocumentVersion, QueryLog
 from app.security.deps import get_current_user
@@ -85,7 +86,7 @@ async def feedback(body: FeedbackRequest, user: AuthUser = Depends(get_current_u
 
     ticket_id = None
     need_ticket = body.request_handoff or body.feedback == -1 or bool(body.reason)
-    if need_ticket and settings_ticket_enabled():
+    if need_ticket and settings.feedback.auto_ticket_on_negative:
         from app.api.tickets import create_ticket_from_log
 
         ticket = await create_ticket_from_log(
@@ -94,9 +95,3 @@ async def feedback(body: FeedbackRequest, user: AuthUser = Depends(get_current_u
         )
         ticket_id = ticket.id
     return {"status": "ok", "ticket_id": ticket_id}
-
-
-def settings_ticket_enabled() -> bool:
-    from app.config import settings
-
-    return settings.feedback.auto_ticket_on_negative

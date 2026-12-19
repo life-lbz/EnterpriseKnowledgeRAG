@@ -52,7 +52,7 @@ def run_pipeline(self, task_id: str, file_data: bytes, filename: str,
     from app.db.session import SyncSessionLocal
     from app.observability import bind_request_id, reset_request_id
 
-    # L4: 继承 API 请求透传的 request_id，日志可按同一条链路串起来
+    # 继承 API 请求透传的 request_id，日志可按同一条链路串联
     rid_token = bind_request_id(self.request.get("request_id"))
     try:
         _task_update(task_id, status="running", stage="parsing")
@@ -109,7 +109,7 @@ def _run(task_id: str, file_data: bytes, filename: str, kb_id: str,
 
         children, parents = split_document(parsed, doc_id, parsed.doc_type)
 
-    # ③ enhance: auto_question（P0, 问题随后随块入向量）
+    # ③ 问题增强：为每个子块生成可回答问题，随后随块入向量
     _task_update(task_id, stage="enhancing")
     question_map: dict[str, list[str]] = {}
     from app.config import settings as st
@@ -117,7 +117,7 @@ def _run(task_id: str, file_data: bytes, filename: str, kb_id: str,
     if st.ingest.enhance.auto_question.enabled:
         from app.ingest.enhancer.auto_question import generate_questions_batch_sync
 
-        # M1: 并发批量生成，避免逐块串行（15 块约 30 秒 → 数秒）
+        # 并发批量生成，避免逐块串行
         all_qs = generate_questions_batch_sync(
             [c.content for c in children],
             concurrency=st.ingest.enhance.auto_question.concurrency,
@@ -127,7 +127,7 @@ def _run(task_id: str, file_data: bytes, filename: str, kb_id: str,
                 question_map[c.chunk_id] = qs
         logger.info("任务 %s 问题生成: %d/%d 块", task_id, len(question_map), len(children))
 
-    # ④⑤ write: PG → Milvus → 灰度切换
+    # ④⑤ 写入：PG → Milvus → 灰度切换
     _task_update(task_id, stage="writing")
     from app.ingest.store import write_chunks, write_milvus
 
@@ -189,10 +189,10 @@ def _run(task_id: str, file_data: bytes, filename: str, kb_id: str,
 
 @celery_app.task(bind=True, name="ingest.delete_document", max_retries=3)
 def delete_document_task(self, doc_id: str):
-    """级联删除：Milvus 向量 / MinIO 原文件 → PG 级联（§5.3 删除）。
+    """级联删除：Milvus 向量 / MinIO 原文件 → PG 级联。
 
     一致性顺序：外部存储删除幂等（可安全重试），全部成功后才提交 PG。
-    - 外部删除失败 → PG 不动，文档保留并标记 failed，避免"PG 已删但向量/文件残留"的孤儿数据
+    - 外部删除失败 → PG 不动，文档保留并标记 failed，避免“PG 已删但向量/文件残留”的孤儿数据
     - PG 提交失败 → 文档仍在，任务重试时外部删除再执行一次仍幂等
     """
     from sqlalchemy import or_
@@ -224,8 +224,7 @@ def delete_document_task(self, doc_id: str):
                 delete_object(uri)
 
             # ② 外部全成功后一次性提交 PG 级联删除（子表 → 父表，顺序不可调换）
-            #    ingest_tasks 同时被 doc_id / version_id 引用，两者都要覆盖
-            task_filters = [IngestTask.doc_id == doc_id]
+            #    ingest_tasks 同时被 doc_id / version_id 引用，两者都要覆盖            task_filters = [IngestTask.doc_id == doc_id]
             if version_ids:
                 task_filters.append(IngestTask.version_id.in_(version_ids))
             session.query(IngestTask).filter(or_(*task_filters)).delete(synchronize_session=False)
@@ -282,12 +281,11 @@ def publish_due_task():
 
 @celery_app.task(bind=True, name="ingest.purge_archived", max_retries=2)
 def purge_archived_versions_task(self):
-    """定时清理已过 purge_after 窗口的 archived 版本（§3.1.5 版本清理）。
+    """定时清理已过 purge_after 窗口的 archived 版本。
 
-    replace 策略下旧版本只被标记 archived + searchable=false，其 PG chunks、
-    Milvus 向量与 MinIO 原文件此前无人回收，数据只增不减。本任务由 Celery Beat
-    每日触发，删除顺序与 delete_document_task 一致：先删外部存储（幂等可重试），
-    全部成功后再一次性提交 PG。
+    replace 策略下旧版本只被标记 archived + searchable=false，本任务由 Celery Beat
+    每日触发，回收其 PG chunks、Milvus 向量与 MinIO 原文件。删除顺序与
+    delete_document_task 一致：先删外部存储（幂等可重试），全部成功后再提交 PG。
     """
     from datetime import date
 

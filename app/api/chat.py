@@ -1,4 +1,4 @@
-"""检索问答 API（SSE 流式，§6 接口契约）：
+"""检索问答 API（SSE 流式）。
 SSE 事件：
   {"delta": "..."}                                    增量文本
   {"citations": [{n, chunk_id, doc_title, version, ...}]}  引用（绑定版本）
@@ -90,7 +90,7 @@ async def chat_completions(body: ChatRequest, request: Request,
                            session: AsyncSession = Depends(get_async_session)):
     from app.models.entities import KnowledgeBase
 
-    # C5: KB 存在性校验（快速失败，不入流）；未指定 kb_id 时按全部知识库检索
+    # KB 存在性校验（快速失败，不入流）；未指定 kb_id 时按全部知识库检索
     if body.query and len(body.query.strip()) > 2000:
         raise HTTPException(400, "query 过长（上限 2000 字）")
     if body.mode not in ("auto", "direct", "rule", "hybrid", "multi_hop"):
@@ -150,7 +150,7 @@ async def chat_completions(body: ChatRequest, request: Request,
                                     [], refused=True, refusal_reason=reason)
                     return
                 if state.route == "rule_search":
-                    # 规则通道精确命中：直出条文原文（§5.2 ②），不经 LLM 改写
+                    # 规则通道精确命中：直出条文原文，不经 LLM 改写
                     for i, c in enumerate(state.used_chunks, 1):
                         loc = f"（来源: {c.doc_title}{' 第' + str(c.page) + '页' if c.page else ''}）"
                         piece = f"[{i}] {c.content}\n{loc}\n\n"
@@ -167,7 +167,7 @@ async def chat_completions(body: ChatRequest, request: Request,
             answer = "".join(answer_parts)
             from app.retrieval.generator import extract_citations
 
-            # H1: rule_search 通道下 answer 是条文原文而非 LLM 输出，跳过 citation 正则提取
+            # rule_search 通道下 answer 是条文原文而非 LLM 输出，跳过 citation 正则提取
             if state.route == "rule_search":
                 citations = [{"n": i + 1, "chunk_id": c.chunk_id, "doc_id": c.doc_id,
                               "doc_title": c.doc_title, "version": c.version,
@@ -184,7 +184,7 @@ async def chat_completions(body: ChatRequest, request: Request,
             await asyncio.sleep(0.2)
         except Exception as e:
             logger.exception("chat 异常")
-            # C4: 生产环境不暴露堆栈给前端，只给通用错误
+            # 生产环境不暴露堆栈给前端，只给通用错误
             if settings.env != "prod":
                 msg = str(e)[:500]
             else:

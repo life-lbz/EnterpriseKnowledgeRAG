@@ -37,7 +37,7 @@ def extract_token(headers: list[tuple[bytes, bytes]]) -> str:
 
 
 async def resolve_user(token: str) -> AuthUser | None:
-    """静态 token → 管理员（兼容旧前端）；签名 token → 回查 users 表（变更立即生效）。"""
+    """静态 token → 管理员（临时联调）；签名 token → 回查 users 表（变更立即生效）。"""
     if not settings.auth.enabled:
         return ANONYMOUS_ADMIN
     if not token:

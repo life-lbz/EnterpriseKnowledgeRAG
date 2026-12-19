@@ -1,6 +1,6 @@
-"""版本管理：版本判定 / 创建 / 灰度切换 / 回滚（§3.1.5、§5.3）。
+"""版本管理：版本判定、创建、灰度切换与回滚。
 
-核心抽象：doc_id=逻辑文档稳定标识，version_id=入库实例，chunks 挂 version_id。
+doc_id 是逻辑文档的稳定标识，version_id 是一次入库实例，chunks 挂 version_id。
 """
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ def resolve_version(session: Session, kb_id: str, title: str, c_hash: str,
                     doc_id: str | None = None, doc_type: str = "general",
                     version_policy: str | None = None,
                     governance: dict | None = None) -> tuple[Document, DocumentVersion, bool]:
-    """版本判定（§3.1.5）：返回 (document, version, created)。
+    """版本判定：返回 (document, version, created)。
     - 显式 doc_id → 指定文档
     - 无匹配 → 新文档 v1
     - content_hash 相同 → 幂等拒绝（返回已存在版本, created=False）
@@ -196,7 +196,7 @@ def rollback_to_version(session: Session, doc: Document, target_version_no: int)
 
 
 def sync_version_vectors(session: Session, doc: Document, version_no: int) -> dict:
-    """H6: 回滚后校验 Milvus 覆盖目标版本的全部检索块，缺失向量即时补写。
+    """回滚后校验 Milvus 是否覆盖目标版本的全部检索块，缺失向量即时补写。
 
     Milvus 不存储 searchable/version，检索可见性完全由 PG 的 searchable 决定；
     这里兜底处理"向量此前被误删/未写入"的情况，避免回滚后 PG 可检索但 Milvus 无向量。

@@ -5,10 +5,10 @@ server:
   workers: 2
   cors_origins: ["http://localhost:5173"]
 
-# 身份与权限：本地账号登录签发 HMAC token；静态 tokens 仅兼容旧前端，视为管理员
+# 身份与权限：本地账号登录签发 HMAC token；静态 tokens 仅用于临时联调，视为管理员
 auth:
   enabled: true                              # 除 /health、登录接口与前端静态资源外，/api/** 需 Bearer token
-  tokens: []                                 # 旧静态 token（.env 的 RAG_AUTH__TOKENS），生产环境应清空
+  tokens: []                                 # 静态 token（.env 的 RAG_AUTH__TOKENS），生产环境应清空
   secret: ""                                 # token 签名密钥（RAG_AUTH__SECRET 注入，生产必填）
   token_ttl_seconds: 43200                   # 12 小时
   bootstrap_admin:                           # 仅 scripts/enterprise_admin.py init-admin 使用
@@ -26,15 +26,9 @@ postgres:
 milvus:
   uri: http://localhost:19530
   text_collection: kb_chunks
-  image_collection: kb_images
 
 redis:
   url: redis://:${REDIS_PASSWORD}@localhost:6379/0
-
-neo4j:
-  uri: bolt://localhost:7687
-  auth: [neo4j, ${NEO4J_PASSWORD}]
-  enabled: false                             # 三期启用
 
 minio:
   endpoint: localhost:9000
@@ -52,7 +46,7 @@ models:
     timeout: 120
   rerank:
     base_url: http://localhost:8002          # 经 SSH 隧道转发到 AutoDL(:8002)
-    model: bge-reranker-base                # 方案E选定(280M, CPU快一倍); 提质可换 bge-reranker-large 并把 score_threshold 调回0.35附近重验
+    model: bge-reranker-base                # 280M，CPU 推理速度较快；提质可换 bge-reranker-large 并重验阈值
     batch_size: 64
     timeout: 120
   llm:
@@ -66,7 +60,6 @@ models:
 # ============ 离线入库 ============
 ingest:
   upload_max_mb: 100
-  task_retry_max: 3                          # 每环节失败重试上限
   # 幂等缓存(内容hash:步骤版本)
   cache:
     enabled: true
@@ -89,19 +82,14 @@ ingest:
       child_tokens: 256
       parent_tokens: 1024
       overlap_ratio: 0.1
-      table_context_window: 256              # 表格/图片块附加前后上下文token数
+      table_context_window: 256              # 表格块附加前后上下文token数
   # 块级增强
   enhance:
     auto_question:
-      enabled: true                          # P0 核心项
+      enabled: true                          # 为每块生成可回答问题并入库建向量
       questions_per_chunk: 3
       queue: low_priority                    # 闲时队列
       concurrency: 4                         # 并发生成问题的最大在途请求数
-    auto_keyword:
-      enabled: false                         # P1 再开
-      topn: 5
-    augmented_context:
-      enabled: false                         # P2 可选
   # 版本管理
   version:
     default_policy: replace                  # replace(覆盖式)|coexist(并存式)
@@ -112,19 +100,15 @@ ingest:
 # ============ 在线检索 ============
 retrieve:
   per_channel_top_k: 100                     # 宽召回, 每路召回数
-  vector_score_threshold: null               # 向量阶段不设阈值(刻意宽召回)
   fusion:
     mode: weighted                           # weighted | rrf
     vector_weight: 0.3                       # weighted模式: 综合分=w×cosine+(1-w)×全文分
-  kb_boost: {}                               # 知识库静态加权
   rerank:
     score_threshold: 0.05                    # rerank分硬过滤(0.05+兜底vector-top3双保险)
     top_n: 5
     candidate_pool_max: 400                  # 进入rerank的候选上限
-  version_filter: searchable_only            # 仅检索 searchable=true 的块
   cache:
     query_embedding_ttl: 3600                # 查询向量缓存(秒)
-    query_result_ttl: 600                    # 高频结果缓存(秒)
   relevance:                                 # 低相关度判定：低于阈值拒答并建议转人工
     min_score: 0.2                           # 最高 rerank 分低于此值视为证据不足
     allow_fallback: true                     # rerank 全未过阈值时保留 vector/sparse 兜底候选
@@ -134,7 +118,7 @@ retrieve:
 
 # 知识发布与审核（技术入库完成 ≠ 员工可用）
 publish:
-  require_review: true                       # true: 入库后待审核；false: 入库即发布（兼容旧流程）
+  require_review: true                       # true: 入库后待审核；false: 入库即发布
   auto_publish_roles: []                     # 例 [knowledge_manager]，这些角色上传后可直接发布
   auto_publish_admin: true                   # 管理员上传可直接发布（试点/应急）
   default_visibility: public                 # public | department | restricted
@@ -148,7 +132,6 @@ feedback:
 # 检索诊断（只存 id/分数/长度，不存原文）
 trace:
   enabled: true
-  keep_candidates: 50
 
 # 上下文组装
 assemble:
@@ -156,7 +139,6 @@ assemble:
   max_output: 1024
   prompt_overhead: 800                       # 模板+指令预留token
   merge_sibling_chunks: false                # 同父子块命中≥2合并返回父块（已关闭：父块覆盖太泛导致多样性丢失）
-  truncation: keep_head_tail                 # 末篇超预算: 保头尾截中间
 
 # 路由(LangGraph四通道)
 router:
@@ -164,11 +146,6 @@ router:
   confidence_threshold: 0.6                  # 低于此置信度降级到hybrid
   max_retry: 2                               # 反思重试上限
   planner_max_steps: 4                       # 多跳拆解步数上限
-
-# 法规领域
-law:
-  default_status_filter: "现行有效"          # 默认仅检索现行有效版本
-  graph_enabled: false                       # Neo4j引用图谱(三期开)
 
 # ============ 任务队列 ============
 celery:

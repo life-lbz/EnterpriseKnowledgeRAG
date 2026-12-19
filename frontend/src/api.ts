@@ -2,7 +2,7 @@ import type { ChatMessage, Citation, DocumentItem, IngestStatus, KnowledgeBase }
 
 const BASE = import.meta.env.VITE_API_BASE ?? "/api/v1";
 
-// ---- 访问令牌（L5 鉴权）：存 localStorage，所有请求统一带 Authorization ----
+// ---- 访问令牌：存 localStorage，所有请求统一带 Authorization ----
 const TOKEN_KEY = "rag_api_token";
 
 export class UnauthorizedError extends Error {

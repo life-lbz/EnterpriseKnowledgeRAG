@@ -1,9 +1,8 @@
-"""链路追踪与日志（L4）：request_id 贯穿 API → 日志 → Celery 任务。
+"""链路追踪与日志：request_id 贯穿 API → 日志 → Celery 任务。
 
-用法：
   - FastAPI 中间件为每个请求分配 request_id（默认 uuid 前 12 位，也接受客户端 X-Request-ID）
   - 日志格式自动带上 request_id
-  - Celery 任务通过 headers 透传，任务内部 bind_request_id 后可继续关联同一条请求
+  - Celery 任务通过 headers 透传，任务内 bind_request_id 后可继续关联同一条请求
 """
 from __future__ import annotations
 
